@@ -7,7 +7,75 @@
   <link rel="stylesheet" href="/src/styles/main.css" />
 </head>
 <body>
+
   <canvas id="gameCanvas"></canvas>
+
+  <!-- ── HUD: top bar ──────────────────────────────────────── -->
+  <div id="topbar">
+    <div class="pinfo p1c">
+      <span class="pname">PLAYER 1</span>
+      <div class="ebar"><div class="efill e1" id="e1bar" style="width:100%"></div></div>
+      <span class="eval" id="e1val">10/20</span>
+      <span class="emods" id="e1mods"></span>
+    </div>
+    <div id="statusMsg">MOON BASE COMMANDER 2</div>
+    <div class="pinfo p2c">
+      <span class="emods" id="e2mods"></span>
+      <span class="eval" id="e2val">10/20</span>
+      <div class="ebar"><div class="efill e2" id="e2bar" style="width:100%"></div></div>
+      <span class="pname">AI</span>
+    </div>
+  </div>
+
+  <!-- ── HUD: controls panel ───────────────────────────────── -->
+  <div id="controls">
+    <div class="cg">
+      <label>Module</label>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;max-width:240px;justify-content:center">
+        <div class="mbtn sel" data-type="hub">Hub(5)</div>
+        <div class="mbtn" data-type="extractor">Extract(3)</div>
+        <div class="mbtn" data-type="defense">Defense(4)</div>
+        <div class="mbtn" data-type="missile">Missile(4)</div>
+      </div>
+    </div>
+    <div class="cg">
+      <label>Angle</label>
+      <input type="range" id="angSlider" min="5" max="175" value="60" />
+      <span class="vd" id="angVal">60°</span>
+    </div>
+    <div class="cg">
+      <label>Power</label>
+      <input type="range" id="powSlider" min="10" max="100" value="55" />
+      <span class="vd" id="powVal">55%</span>
+    </div>
+    <div class="cg">
+      <label>Build</label>
+      <button id="launchBtn">Launch</button>
+    </div>
+    <div class="cg">
+      <label>Attack</label>
+      <button id="fireBtn">Fire!</button>
+    </div>
+    <div class="cg">
+      <label>&nbsp;</label>
+      <button id="endBtn">End Turn</button>
+    </div>
+  </div>
+
+  <!-- ── Title / game-over overlay ─────────────────────────── -->
+  <div id="overlay">
+    <h1>MOON BASE<br>COMMANDER 2</h1>
+    <p>Turn-based lunar strategy — destroy the enemy Hub to win</p>
+    <div id="helptext">
+      <b style="color:#0ff">BUILD:</b> Select module type → adjust Angle &amp; Power → Launch from your Hub<br>
+      <b style="color:#0ff">ATTACK:</b> Build Missile Launchers → Fire! to shoot at enemies<br>
+      <b style="color:#f80">CORDS:</b> Destroying a parent module destroys all its children<br>
+      <b style="color:#ff0">YELLOW pools</b> = bonus energy for Extractors &nbsp;|&nbsp;
+      <b style="color:#f44">Craters</b> = No-Build zones
+    </div>
+    <button id="startBtn">START GAME</button>
+  </div>
+
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
