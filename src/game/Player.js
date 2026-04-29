@@ -2,13 +2,12 @@ import { ENGY_PER_TURN, MAX_ENGY } from './constants.js';
 
 export class Player {
   /**
-   * @param {1|2}    index  Player number.
-   * @param {boolean} isAI
-   * @param {string}  colour  CSS colour for UI elements.
+   * @param {1|2}   index   Player number.
+   * @param {string} colour  CSS colour for UI elements (e.g. '#00cfff').
    */
-  constructor(index, isAI, colour) {
+  constructor(index, colour) {
     this.index  = index;
-    this.isAI   = isAI;
+    this.name   = `Player ${index}`;
     this.colour = colour;
 
     this.modules   = [];

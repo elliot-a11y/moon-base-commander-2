@@ -13,7 +13,7 @@
   <!-- ── HUD: top bar ──────────────────────────────────────── -->
   <div id="topbar">
     <div class="pinfo p1c">
-      <span class="pname">PLAYER 1</span>
+      <span class="pname" id="p1label">PLAYER 1</span>
       <div class="ebar"><div class="efill e1" id="e1bar" style="width:100%"></div></div>
       <span class="eval" id="e1val">10/20</span>
       <span class="emods" id="e1mods"></span>
@@ -23,7 +23,7 @@
       <span class="emods" id="e2mods"></span>
       <span class="eval" id="e2val">10/20</span>
       <div class="ebar"><div class="efill e2" id="e2bar" style="width:100%"></div></div>
-      <span class="pname">AI</span>
+      <span class="pname" id="p2label">PLAYER 2</span>
     </div>
   </div>
 
@@ -74,6 +74,17 @@
       <b style="color:#f44">Craters</b> = No-Build zones
     </div>
     <button id="startBtn">START GAME</button>
+  </div>
+
+  <!-- ── Keyboard shortcuts legend ────────────────────────── -->
+  <div id="legend">
+    <span>SPACE</span> End Turn &nbsp;|&nbsp;
+    <span>←→</span> Angle &nbsp;|&nbsp;
+    <span>↑↓</span> Power<br>
+    <span>1</span> Extractor &nbsp;|&nbsp;
+    <span>2</span> Defense &nbsp;|&nbsp;
+    <span>3</span> Missile<br>
+    Click a module to select launch point
   </div>
 
   <script type="module" src="/src/main.js"></script>

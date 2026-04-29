@@ -146,9 +146,7 @@ class Terrain {
 // HELPERS
 // ─────────────────────────────────────────────────────────────
 
-/**
- * Simulate a ballistic arc and return landing point, or null if off-map.
- */
+/** Simulate a ballistic arc; returns landing point or null if off-map. */
 function simulate(sx, sy, vx, vy, terrain, W, H) {
   let px = sx, py = sy, pvx = vx, pvy = vy;
   for (let i = 0; i < 2000; i++) {
@@ -159,7 +157,7 @@ function simulate(sx, sy, vx, vy, terrain, W, H) {
   return null;
 }
 
-/** Draw a dotted trajectory preview arc. */
+/** Draw dotted trajectory preview arc. */
 function drawTrajectory(ctx, sx, sy, vx, vy, terrain, W) {
   ctx.save();
   ctx.setLineDash([4, 7]);
@@ -197,17 +195,17 @@ export class Game {
     this.terrain     = null;
     this.projectiles = [];
 
-    // Turn state
-    this.turn    = 1;       // 1 = human, 2 = AI
-    this.phase   = 'title'; // 'title' | 'player' | 'flight' | 'ai' | 'over'
-    this.winner  = null;
+    // Turn state — 'title' | 'player' | 'flight' | 'over'
+    this.turn   = 1;
+    this.phase  = 'title';
+    this.winner = null;
 
-    // Human input state
-    this.selType = 'hub';
-    this.angle   = 60;
-    this.power   = 55;
+    // Input state
+    this.selType        = 'extractor'; // default to extractor (most common first build)
+    this.angle          = 60;
+    this.power          = 55;
+    this.selectedModule = null;  // the module the current player has clicked to select
 
-    this.aiDelay  = 0;
     this.msgTimer = 0;
     this._animId  = null;
     this._uiBound = false;
@@ -215,19 +213,12 @@ export class Game {
 
   // ─── PUBLIC API ───────────────────────────────────────────
 
-  /**
-   * Called once by main.js.
-   * Sizes the canvas, draws the title starfield, then waits for START GAME.
-   */
   start() {
     this._resize();
-
-    // Draw the title-screen starfield behind the overlay
     this.ctx.fillStyle = '#04040e';
     this.ctx.fillRect(0, 0, this.W, this.H);
     this.particles.drawStars(this.ctx);
 
-    // START GAME button
     document.getElementById('startBtn').addEventListener('click', () => {
       document.getElementById('overlay').style.display = 'none';
       this._newGame();
@@ -247,22 +238,24 @@ export class Game {
     this._resize();
     Module.resetIdCounter();
 
-    this.p1          = new Player(1, false, '#00cfff');
-    this.p2          = new Player(2, true,  '#ff3300');
-    this.projectiles = [];
-    this.terrain     = new Terrain(this.W, this.H);
-    this.turn        = 1;
-    this.phase       = 'player';
-    this.winner      = null;
-    this.selType     = 'hub';
-    this.angle       = 60;
-    this.power       = 55;
-    this.aiDelay     = 0;
-    this.msgTimer    = 0;
+    this.p1             = new Player(1, '#00cfff');
+    this.p2             = new Player(2, '#ff3300');
+    this.projectiles    = [];
+    this.terrain        = new Terrain(this.W, this.H);
+    this.turn           = 1;
+    this.phase          = 'player';
+    this.winner         = null;
+    this.selType        = 'extractor';
+    this.angle          = 60;
+    this.power          = 55;
+    this.selectedModule = null;
+    this.msgTimer       = 0;
 
     this.particles.init(this.W, this.H);
     this._placeHubs();
     this._bindUI();
+    this._syncSliders();
+    this._showTurnStatus();
     this._updateUI();
 
     if (this._animId) cancelAnimationFrame(this._animId);
@@ -270,9 +263,8 @@ export class Game {
   }
 
   _placeHubs() {
-    const { W, H } = this;
-    const x1 = Math.round(W * 0.16);
-    const x2 = Math.round(W * 0.84);
+    const x1 = Math.round(this.W * 0.16);
+    const x2 = Math.round(this.W * 0.84);
 
     const h1 = new Module('hub', x1, this.terrain.getY(x1) - RAD.hub, 1, null);
     h1.bouncing = false;
@@ -292,13 +284,18 @@ export class Game {
     this._animId = requestAnimationFrame(tick);
   }
 
-  // ─── PRIVATE: UI ──────────────────────────────────────────
+  // ─── PRIVATE: HELPERS ─────────────────────────────────────
 
-  /** Binds all DOM event listeners. Safe to call multiple times (idempotent). */
+  get _currentPlayer() { return this.turn === 1 ? this.p1 : this.p2; }
+
+  // ─── PRIVATE: UI BINDING ──────────────────────────────────
+
+  /** Binds all DOM + keyboard event listeners exactly once. */
   _bindUI() {
     if (this._uiBound) return;
     this._uiBound = true;
 
+    // Sliders
     const angSlider = document.getElementById('angSlider');
     const powSlider = document.getElementById('powSlider');
 
@@ -312,38 +309,151 @@ export class Game {
       document.getElementById('powVal').textContent = this.power + '%';
     });
 
+    // Module type buttons
     document.querySelectorAll('.mbtn').forEach(btn => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.mbtn').forEach(b => b.classList.remove('sel'));
-        btn.classList.add('sel');
-        this.selType = btn.dataset.type;
+        this._selectType(btn.dataset.type);
       });
     });
 
+    // Action buttons
     document.getElementById('launchBtn').addEventListener('click', () => this._playerLaunch());
     document.getElementById('fireBtn').addEventListener('click',   () => this._playerFire());
     document.getElementById('endBtn').addEventListener('click',    () => this._endPlayerTurn());
+
+    // Canvas click — select a module belonging to the current player
+    this.canvas.addEventListener('click', e => this._onCanvasClick(e));
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', e => this._onKeyDown(e));
+  }
+
+  // ─── PRIVATE: INPUT HANDLERS ──────────────────────────────
+
+  _onCanvasClick(e) {
+    if (this.phase !== 'player') return;
+
+    const rect = this.canvas.getBoundingClientRect();
+    const scaleX = this.W / rect.width;
+    const scaleY = this.H / rect.height;
+    const cx = (e.clientX - rect.left) * scaleX;
+    const cy = (e.clientY - rect.top)  * scaleY;
+
+    const cp = this._currentPlayer;
+    let closest = null, closestDist = Infinity;
+
+    for (const m of cp.living()) {
+      const d = Math.hypot(cx - m.x, cy - m.y);
+      if (d < m.radius + 18 && d < closestDist) {
+        closest = m;
+        closestDist = d;
+      }
+    }
+
+    this.selectedModule = closest;
+    this._updateUI();
+  }
+
+  _onKeyDown(e) {
+    if (this.phase !== 'player') return;
+
+    switch (e.code) {
+      case 'Space':
+        e.preventDefault();
+        this._endPlayerTurn();
+        break;
+
+      case 'ArrowLeft':
+        e.preventDefault();
+        this.angle = Math.max(5, this.angle - 5);
+        this._syncSliders();
+        break;
+
+      case 'ArrowRight':
+        e.preventDefault();
+        this.angle = Math.min(175, this.angle + 5);
+        this._syncSliders();
+        break;
+
+      case 'ArrowUp':
+        e.preventDefault();
+        this.power = Math.min(100, this.power + 5);
+        this._syncSliders();
+        break;
+
+      case 'ArrowDown':
+        e.preventDefault();
+        this.power = Math.max(10, this.power - 5);
+        this._syncSliders();
+        break;
+
+      case 'Digit1': this._selectType('extractor'); break;
+      case 'Digit2': this._selectType('defense');   break;
+      case 'Digit3': this._selectType('missile');   break;
+      // Digit4 (Hub) intentionally omitted — hub is only built via button click
+    }
+  }
+
+  // ─── PRIVATE: UI STATE ────────────────────────────────────
+
+  /** Set a temporary status message, returning to turn status when it expires. */
+  _setStatus(text, frames = 200) {
+    const el = document.getElementById('statusMsg');
+    el.textContent = text;
+    el.style.color = '#ff0';
+    this.msgTimer = frames;
+  }
+
+  /** Show whose turn it is in their player colour. */
+  _showTurnStatus() {
+    const el = document.getElementById('statusMsg');
+    if (this.turn === 1) {
+      el.textContent = "PLAYER 1'S TURN";
+      el.style.color = '#00cfff';
+    } else {
+      el.textContent = "PLAYER 2'S TURN";
+      el.style.color = '#ff3300';
+    }
+  }
+
+  /** Sync slider DOM elements to current this.angle / this.power. */
+  _syncSliders() {
+    document.getElementById('angSlider').value = this.angle;
+    document.getElementById('powSlider').value = this.power;
+    document.getElementById('angVal').textContent = this.angle + '°';
+    document.getElementById('powVal').textContent = this.power + '%';
+  }
+
+  /** Switch the module-type selector button and internal state. */
+  _selectType(type) {
+    this.selType = type;
+    document.querySelectorAll('.mbtn').forEach(b => {
+      b.classList.toggle('sel', b.dataset.type === type);
+    });
   }
 
   _updateUI() {
     const { p1, p2 } = this;
 
+    // Energy bars
     document.getElementById('e1bar').style.width = (p1.energy / p1.maxEnergy * 100) + '%';
     document.getElementById('e2bar').style.width = (p2.energy / p2.maxEnergy * 100) + '%';
-    document.getElementById('e1val').textContent = `${p1.energy}/${p1.maxEnergy}`;
-    document.getElementById('e2val').textContent = `${p2.energy}/${p2.maxEnergy}`;
+    document.getElementById('e1val').textContent  = `${p1.energy}/${p1.maxEnergy}`;
+    document.getElementById('e2val').textContent  = `${p2.energy}/${p2.maxEnergy}`;
     document.getElementById('e1mods').textContent = `[${p1.living().length} mods]`;
     document.getElementById('e2mods').textContent = `[${p2.living().length} mods]`;
 
-    const playerActive = this.phase === 'player' && this.turn === 1;
-    ['launchBtn', 'fireBtn', 'endBtn'].forEach(id => {
-      document.getElementById(id).disabled = !playerActive;
-    });
-  }
+    // Active-turn highlighting on topbar player labels
+    document.getElementById('p1label').classList.toggle('active-turn', this.turn === 1);
+    document.getElementById('p2label').classList.toggle('active-turn', this.turn === 2);
 
-  _setStatus(text, frames = 200) {
-    document.getElementById('statusMsg').textContent = text;
-    this.msgTimer = frames;
+    // Button enable/disable
+    const canAct      = this.phase === 'player';
+    const hasSelected = this.selectedModule !== null && this.selectedModule.alive;
+
+    document.getElementById('launchBtn').disabled = !canAct || !hasSelected;
+    document.getElementById('fireBtn').disabled   = !canAct;
+    document.getElementById('endBtn').disabled    = !canAct;
   }
 
   // ─── PRIVATE: VELOCITY ────────────────────────────────────
@@ -356,10 +466,6 @@ export class Game {
 
   // ─── PRIVATE: LAUNCH / FIRE ───────────────────────────────
 
-  /**
-   * Attempt to land a module of `type` launched from (sx,sy) with velocity (vx,vy).
-   * Returns true on success.
-   */
   _doLaunch(player, type, sx, sy, vx, vy, parent) {
     const land = simulate(sx, sy, vx, vy, this.terrain, this.W, this.H);
     if (!land) { this._setStatus('Out of range or off-map!'); return false; }
@@ -385,15 +491,15 @@ export class Game {
     }
 
     const mod = new Module(type, land.x, land.y - RAD[type], player.index, parent);
-    mod.bouncing  = true;
-    mod.bounceVy  = -4;
+    mod.bouncing = true;
+    mod.bounceVy = -4;
     player.addModule(mod);
     parent.children.push(mod);
 
     const pool = this.terrain.onPool(land.x, land.y);
     if (pool) {
       mod.pool = pool;
-      if (type === 'extractor') this._setStatus('+2 energy bonus from Resource Pool!', 240);
+      if (type === 'extractor') this._setStatus('+2 energy/turn from Resource Pool!', 240);
     }
 
     this.particles.emit(ParticleSystem.DUST, land.x, land.y, '#aabbcc', 14);
@@ -401,174 +507,61 @@ export class Game {
   }
 
   _playerLaunch() {
-    if (this.phase !== 'player' || this.turn !== 1) return;
-    const cost = COST[this.selType];
-    if (this.p1.energy < cost) {
-      this._setStatus(`Need ${cost} energy! Only ${this.p1.energy} left.`);
+    if (this.phase !== 'player') return;
+    if (!this.selectedModule || !this.selectedModule.alive) {
+      this._setStatus('Click a module to select a launch point!');
       return;
     }
-    const hub = this.p1.hub;
-    if (!hub) return;
 
+    const cp   = this._currentPlayer;
+    const cost = COST[this.selType];
+
+    if (cp.energy < cost) {
+      this._setStatus(`Need ${cost} energy! Only ${cp.energy} left.`);
+      return;
+    }
+
+    const src      = this.selectedModule;
     const { vx, vy } = this._vel();
-    if (this._doLaunch(this.p1, this.selType, hub.x, hub.y, vx, vy, hub)) {
-      this.p1.energy -= cost;
+
+    if (this._doLaunch(cp, this.selType, src.x, src.y, vx, vy, src)) {
+      cp.energy -= cost;
       this._updateUI();
     }
   }
 
   _playerFire() {
-    if (this.phase !== 'player' || this.turn !== 1) return;
-    if (this.p1.energy < 2) { this._setStatus('Need 2 energy to fire!'); return; }
-    const launchers = this.p1.missiles();
-    if (!launchers.length) { this._setStatus('Build a Missile Launcher first!'); return; }
+    if (this.phase !== 'player') return;
+
+    const cp       = this._currentPlayer;
+    const launchers = cp.missiles();
+
+    if (cp.energy < 2)     { this._setStatus('Need 2 energy to fire!');          return; }
+    if (!launchers.length)  { this._setStatus('Build a Missile Launcher first!'); return; }
 
     const { vx, vy } = this._vel();
     const src = launchers[0];
-    this.projectiles.push(new Projectile(src.x, src.y - 20, vx, vy, 1));
-    this.p1.energy -= 2;
+    this.projectiles.push(new Projectile(src.x, src.y - 20, vx, vy, this.turn));
+    cp.energy -= 2;
     this.phase = 'flight';
     this._updateUI();
   }
 
   _endPlayerTurn() {
-    if (this.phase !== 'player' || this.turn !== 1) return;
-    this.turn    = 2;
-    this.phase   = 'ai';
-    this.aiDelay = 80;
+    if (this.phase !== 'player') return;
 
-    // Replenish AI energy before its turn
-    const bonus = this.p2.living()
+    const nextTurn   = this.turn === 1 ? 2 : 1;
+    const nextPlayer = nextTurn === 1 ? this.p1 : this.p2;
+
+    // Replenish the next player's energy (their turn is starting)
+    const bonus = nextPlayer.living()
       .filter(m => m.type === 'extractor' && m.pool).length * 2;
-    this.p2.replenishEnergy(bonus);
+    nextPlayer.replenishEnergy(bonus);
 
-    this._setStatus('AI is thinking…');
-    this._updateUI();
-  }
+    this.turn           = nextTurn;
+    this.selectedModule = null;  // clear selection on turn change
 
-  // ─── PRIVATE: AI ──────────────────────────────────────────
-
-  _doAI() {
-    const ai = this.p2, hu = this.p1;
-    const aiHub = ai.hub;
-    if (!aiHub || !hu.living().length) { this._endAITurn(); return; }
-
-    let acted = false;
-
-    // 1. Fire missiles at the human hub (or any living module)
-    const launchers = ai.missiles();
-    if (!acted && launchers.length && ai.energy >= 2) {
-      const target = hu.hub || hu.living()[0];
-      const src    = launchers[rndI(0, launchers.length - 1)];
-      const sol    = this._aimSolve(src.x, src.y, target.x, target.y);
-      if (sol) {
-        this.projectiles.push(new Projectile(src.x, src.y - 20, sol.vx, sol.vy, 2));
-        ai.energy -= 2;
-        this.phase = 'flight';
-        acted = true;
-      }
-    }
-
-    // 2. Build a missile launcher if none exist
-    if (!acted && !launchers.length && ai.energy >= COST.missile) {
-      this._aiBuild('missile');
-      acted = true;
-    }
-
-    // 3. Grab a nearby resource pool with an extractor
-    if (!acted && ai.energy >= COST.extractor) {
-      const pool = this._nearestFreePool(aiHub);
-      if (pool && dst(aiHub, pool) < 580) {
-        const sol = this._aimSolve(aiHub.x, aiHub.y, pool.x, pool.y);
-        if (sol) {
-          ai.energy -= COST.extractor;
-          this._doLaunch(ai, 'extractor', aiHub.x, aiHub.y, sol.vx, sol.vy, aiHub);
-          acted = true;
-        }
-      }
-    }
-
-    // 4. Build a defense tower if the base is small
-    if (!acted && ai.energy >= COST.defense && ai.living().length < 6) {
-      this._aiBuild('defense');
-      acted = true;
-    }
-
-    // 5. Extend hub network
-    if (!acted && ai.energy >= COST.hub) {
-      this._aiBuild('hub');
-    }
-
-    this._endAITurn();
-  }
-
-  _aiBuild(type) {
-    const ai = this.p2;
-    if (ai.energy < COST[type]) return;
-    const hub = ai.hub;
-    if (!hub) return;
-    // Shoot towards the left (player's side)
-    const angleDeg = rnd(105, 160);
-    const power    = rnd(28, 72);
-    const sp  = MIN_SPD + (power / 100) * (MAX_SPD - MIN_SPD);
-    const rad = (angleDeg / 180) * Math.PI;
-    ai.energy -= COST[type];
-    this._doLaunch(ai, type, hub.x, hub.y, Math.cos(rad) * sp, -Math.sin(rad) * sp, hub);
-  }
-
-  /**
-   * Brute-force ballistic solver: try many angle/power combos and return
-   * the first (vx, vy) that lands near (tx, ty).
-   */
-  _aimSolve(sx, sy, tx, ty) {
-    for (let power = 20; power <= 100; power += 8) {
-      for (let deg = 5; deg <= 175; deg += 4) {
-        const sp  = MIN_SPD + (power / 100) * (MAX_SPD - MIN_SPD);
-        const rad = (deg / 180) * Math.PI;
-        let vx = Math.cos(rad) * sp;
-        let vy = -Math.sin(rad) * sp;
-        // Ensure correct horizontal direction
-        if (sx > tx && vx > 0) vx = -vx;
-        else if (sx < tx && vx < 0) vx = -vx;
-
-        let px = sx, py = sy, pvx = vx, pvy = vy;
-        for (let s = 0; s < 400; s++) {
-          px += pvx; py += pvy; pvy += GRAVITY;
-          if (Math.abs(px - tx) < 30 && Math.abs(py - ty) < 30) return { vx, vy };
-          if (py > this.terrain.getY(px)) break;
-          if (px < -30 || px > this.W + 30) break;
-        }
-      }
-    }
-    // Fallback: rough lob
-    const dx = tx - sx, dy = ty - sy, mag = Math.hypot(dx, dy);
-    return { vx: (dx / mag) * 10, vy: -9 + (Math.random() - 0.5) * 3 };
-  }
-
-  _nearestFreePool(fromMod) {
-    const allLiving = [...this.p1.living(), ...this.p2.living()];
-    let best = null, bestDist = Infinity;
-    for (const pool of this.terrain.pools) {
-      const occupied = allLiving.some(
-        m => m.type === 'extractor' && dst(m, pool) < pool.r + 8,
-      );
-      if (!occupied) {
-        const d = dst(fromMod, pool);
-        if (d < bestDist) { bestDist = d; best = pool; }
-      }
-    }
-    return best;
-  }
-
-  _endAITurn() {
-    this.turn    = 1;
-    this.phase   = 'player';
-    this.aiDelay = 0;
-    // Replenish player energy before their turn
-    const bonus = this.p1.living()
-      .filter(m => m.type === 'extractor' && m.pool).length * 2;
-    this.p1.replenishEnergy(bonus);
-    this._setStatus('YOUR TURN');
+    this._showTurnStatus();
     this._updateUI();
   }
 
@@ -581,7 +574,7 @@ export class Game {
       const enemy    = proj.owner === 1 ? this.p2 : this.p1;
       const friendly = proj.owner === 1 ? this.p1 : this.p2;
 
-      // Defense tower interception (per-frame stochastic check while in range)
+      // Defense tower interception
       if (!proj.intercepted) {
         for (const def of friendly.living().filter(m => m.type === 'defense')) {
           if (dst(proj, def) < DEF_RANGE && Math.random() < 0.012) {
@@ -594,7 +587,7 @@ export class Game {
       }
       if (!proj.alive) continue;
 
-      // Check hit on enemy modules via Projectile.checkCollision
+      // Hit enemy module
       const hit = proj.checkCollision(enemy.living());
       if (hit) {
         proj.alive = false;
@@ -605,10 +598,10 @@ export class Game {
 
     this.projectiles = this.projectiles.filter(p => p.alive);
 
-    // When all projectiles land, resume the correct turn
+    // Resume the current player's turn once all projectiles have landed
     if (this.projectiles.length === 0 && this.phase === 'flight') {
-      this.phase = this.turn === 1 ? 'player' : 'ai';
-      if (this.phase === 'ai') this.aiDelay = 60;
+      this.phase = 'player';
+      this._showTurnStatus();
       this._updateUI();
     }
   }
@@ -621,12 +614,14 @@ export class Game {
   }
 
   _onModuleDestroyed(mod) {
+    // Clear selection if the selected module was destroyed
+    if (this.selectedModule === mod) this.selectedModule = null;
+
     const col = mod.owner === 1 ? '#00aaff' : '#ff2200';
     this.particles.emit(ParticleSystem.EXPLOSION, mod.x, mod.y, col, 38);
 
     if (mod.type === 'hub') {
-      const winner = mod.owner === 1 ? 2 : 1;
-      this._gameOver(winner);
+      this._gameOver(mod.owner === 1 ? 2 : 1);
     }
   }
 
@@ -635,20 +630,16 @@ export class Game {
     this.winner = winner;
 
     setTimeout(() => {
-      const ov = document.getElementById('overlay');
+      const ov  = document.getElementById('overlay');
+      const col = winner === 1 ? '#00cfff' : '#ff3300';
       ov.innerHTML = `
-        <h1 style="color:${winner === 1 ? '#0ff' : '#f44'}">
-          ${winner === 1 ? 'VICTORY!' : 'DEFEAT!'}
-        </h1>
-        <p style="font-size:20px;color:${winner === 1 ? '#0ff' : '#f44'}">
-          ${winner === 1 ? 'Human Commander wins!' : 'AI wins! Better luck next time.'}
-        </p>
+        <h1 style="color:${col}">PLAYER ${winner} WINS!</h1>
+        <p style="font-size:20px;color:${col}">The enemy Hub has been destroyed.</p>
         <button id="restartBtn">PLAY AGAIN</button>
       `;
       ov.style.display = 'flex';
       document.getElementById('restartBtn').addEventListener('click', () => {
         ov.style.display = 'none';
-        this._uiBound = false; // allow rebind after innerHTML wipe
         this._newGame();
       });
     }, 1200);
@@ -659,37 +650,30 @@ export class Game {
   update() {
     if (this.phase === 'over' || this.phase === 'title') return;
 
+    // Clear dead selection
+    if (this.selectedModule && !this.selectedModule.alive) {
+      this.selectedModule = null;
+    }
+
     this.particles.update();
 
-    // Update all modules
     for (const m of [...this.p1.modules, ...this.p2.modules]) {
       if (m.alive) m.update(this.terrain);
     }
 
-    // Update projectiles
     for (const p of this.projectiles) p.update(this.terrain, this.W, this.H);
     this._checkCollisions();
-
-    // AI turn
-    if (this.phase === 'ai') {
-      this.aiDelay--;
-      if (this.aiDelay <= 0) this._doAI();
-    }
 
     // Status message countdown
     if (this.msgTimer > 0) {
       this.msgTimer--;
-      if (this.msgTimer === 0) {
-        document.getElementById('statusMsg').textContent =
-          this.turn === 1 ? 'YOUR TURN' : "AI'S TURN";
-      }
+      if (this.msgTimer === 0) this._showTurnStatus();
     }
   }
 
   draw() {
     const { ctx, W, H } = this;
 
-    // Background
     ctx.fillStyle = '#04040e';
     ctx.fillRect(0, 0, W, H);
 
@@ -707,16 +691,76 @@ export class Game {
       m.draw(ctx);
     }
 
+    // Selection highlight + aim indicator
+    if (this.phase === 'player' && this.selectedModule && this.selectedModule.alive) {
+      this._drawSelection(ctx, this.selectedModule);
+      this._drawAimIndicator(ctx, this.selectedModule);
+      const { vx, vy } = this._vel();
+      drawTrajectory(ctx, this.selectedModule.x, this.selectedModule.y, vx, vy, this.terrain, W);
+    }
+
     // Projectiles
     for (const p of this.projectiles) p.draw(ctx);
+  }
 
-    // Trajectory preview (human turn only)
-    if (this.phase === 'player' && this.turn === 1) {
-      const hub = this.p1.hub;
-      if (hub) {
-        const { vx, vy } = this._vel();
-        drawTrajectory(ctx, hub.x, hub.y, vx, vy, this.terrain, W);
-      }
-    }
+  // ─── PRIVATE: CANVAS DRAWING ──────────────────────────────
+
+  /** Pulsing glow ring around the selected module. */
+  _drawSelection(ctx, mod) {
+    ctx.save();
+    ctx.translate(mod.x, mod.y);
+    const pulse = mod.radius + 9 + Math.sin(Date.now() * 0.005) * 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+    ctx.strokeStyle = mod.colour;
+    ctx.lineWidth   = 2.5;
+    ctx.shadowColor = mod.colour;
+    ctx.shadowBlur  = 22;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.restore();
+  }
+
+  /**
+   * Arrow from the selected module showing launch direction and power.
+   * Arrow length scales with power.
+   */
+  _drawAimIndicator(ctx, mod) {
+    const { vx, vy } = this._vel();
+    const mag = Math.hypot(vx, vy);
+    const nx = vx / mag, ny = vy / mag;
+    const arrowLen = 35 + (this.power / 100) * 35;
+    const headLen  = 10;
+
+    ctx.save();
+    ctx.translate(mod.x, mod.y);
+    ctx.strokeStyle = mod.colour;
+    ctx.lineWidth   = 2;
+    ctx.shadowColor = mod.colour;
+    ctx.shadowBlur  = 10;
+
+    // Shaft
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(nx * arrowLen, ny * arrowLen);
+    ctx.stroke();
+
+    // Arrowhead
+    const headAngle = Math.atan2(ny, nx);
+    ctx.beginPath();
+    ctx.moveTo(nx * arrowLen, ny * arrowLen);
+    ctx.lineTo(
+      nx * arrowLen - headLen * Math.cos(headAngle - 0.42),
+      ny * arrowLen - headLen * Math.sin(headAngle - 0.42),
+    );
+    ctx.moveTo(nx * arrowLen, ny * arrowLen);
+    ctx.lineTo(
+      nx * arrowLen - headLen * Math.cos(headAngle + 0.42),
+      ny * arrowLen - headLen * Math.sin(headAngle + 0.42),
+    );
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.restore();
   }
 }
